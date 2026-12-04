@@ -2,7 +2,7 @@
 # Node 26 (Lithium) is Active LTS. Pin the current security patch so the
 # image does not float back onto an older 24.x build.
 
-ARG NODE_IMAGE=node:26.13.1-alpine
+ARG NODE_IMAGE=node:26.14.0-alpine
 
 # ---- Apprise (notifications) lives in its own venv, built here so pip never
 # ---- reaches the runtime image.
@@ -10,7 +10,7 @@ FROM ${NODE_IMAGE} AS apprise
 RUN apk add --no-cache python3 py3-pip && \
     python3 -m venv /opt/venv && \
     /opt/venv/bin/pip install --no-cache-dir --upgrade pip && \
-    /opt/venv/bin/pip install --no-cache-dir 'apprise==2.2.0' && \
+    /opt/venv/bin/pip install --no-cache-dir 'apprise==2.3.0' && \
     /opt/venv/bin/pip uninstall -y pip && \
     find /opt/venv -type d -name "__pycache__" -prune -exec rm -rf {} +
 
