@@ -1,11 +1,15 @@
 /**
- * DumbDrop client bootstrap: shell navigation, dropzone, paste, camera, queue.
+ * DumbDrop client bootstrap: shell navigation, dropzone, paste, camera, queue,
+ * command palette, keyboard shortcuts, text notes and upload effects.
  */
 
 import { loadAppConfig, apiUrl, toast, initConfirmDialog, formatFileSize } from './utils.js';
 import { initTheme, cycleTheme, getThemePreference } from './theme.js';
 import { UploadQueue } from './upload.js';
 import { FileListManager, ShareLinksManager } from './file-list.js';
+import { initUploadFx, setBaseTitle, fxPrefs, enableNotifications, confetti } from './fx.js';
+import { CommandPalette, openShortcutSheet, modKey, isMac } from './palette.js';
+import { NoteComposer } from './notes.js';
 
 window.APP_CONFIG = {
   autoUpload: false,
@@ -52,7 +56,7 @@ export function setView(view) {
   document.querySelectorAll('.view[data-pane]').forEach((pane) => {
     pane.hidden = pane.dataset.pane !== next;
   });
-  document.title = VIEW_TITLES[next];
+  setBaseTitle(VIEW_TITLES[next]);
   fileListManager.closeMenu?.();
 }
 
@@ -229,11 +233,28 @@ cameraInput.addEventListener('change', (e) => {
   e.target.value = '';
 });
 
+const notes = new NoteComposer((files) => queue.addFiles(files));
+document.getElementById('noteBtn')?.addEventListener('click', () => notes.open());
+
+/** True when keystrokes or pastes are meant for a text field, not the app. */
+function isEditable(target) {
+  return Boolean(target?.closest?.('input, textarea, select, [contenteditable="true"]'));
+}
+
 document.addEventListener('paste', (e) => {
   const files = [...(e.clipboardData?.files || [])];
-  if (!files.length) return;
-  e.preventDefault();
-  queue.addFiles(files);
+  if (files.length) {
+    e.preventDefault();
+    queue.addFiles(files);
+    return;
+  }
+  // Plain text pasted onto the page (not into a field) becomes a note.
+  if (isEditable(e.target) || document.querySelector('dialog[open]')) return;
+  const text = e.clipboardData?.getData('text/plain');
+  if (text?.trim()) {
+    e.preventDefault();
+    notes.open(text);
+  }
 });
 
 window.addEventListener('dumbdrop:uploads-finished', () => {
@@ -249,7 +270,261 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') setSettingsOpen(false);
 });
 
+// ---------- Upload effects ----------
+
+const transferPanel = document.getElementById('transferPanel');
+initUploadFx({ anchor: () => (transferPanel.hidden ? null : transferPanel) });
+
+const celebrateToggle = document.getElementById('settingCelebrate');
+const soundToggle = document.getElementById('settingSound');
+const notifyToggle = document.getElementById('settingNotify');
+if (celebrateToggle) {
+  celebrateToggle.checked = fxPrefs.celebrate;
+  celebrateToggle.addEventListener('change', () => {
+    fxPrefs.celebrate = celebrateToggle.checked;
+    if (celebrateToggle.checked) {
+      const rect = celebrateToggle.getBoundingClientRect();
+      confetti({ x: rect.left + rect.width / 2, y: rect.top, count: 60 });
+    }
+  });
+}
+if (soundToggle) {
+  soundToggle.checked = fxPrefs.sound;
+  soundToggle.addEventListener('change', () => {
+    fxPrefs.sound = soundToggle.checked;
+  });
+}
+if (notifyToggle) {
+  if (!('Notification' in window)) {
+    document.getElementById('settingNotifyRow').hidden = true;
+  } else {
+    notifyToggle.checked = fxPrefs.notify && Notification.permission === 'granted';
+    notifyToggle.addEventListener('change', async () => {
+      if (!notifyToggle.checked) {
+        fxPrefs.notify = false;
+        return;
+      }
+      const on = await enableNotifications();
+      notifyToggle.checked = on;
+      if (!on) toast('Notifications are blocked for this site in your browser', false);
+    });
+  }
+}
+
+// ---------- Command palette and shortcuts ----------
+
+const libraryEnabled = () => Boolean(window.APP_CONFIG.showFileList);
+
+function changeTheme() {
+  const preference = cycleTheme();
+  syncThemeButton(preference);
+  toast(`Theme: ${THEME_META[preference].label}`);
+}
+
+function showShortcuts() {
+  const groups = [
+    {
+      title: 'Anywhere',
+      keys: [
+        [`${modKey} K`, 'Search files and actions'],
+        ['U', 'Choose files to upload'],
+        ['N', 'Upload text'],
+        ['T', 'Change theme'],
+        ['?', 'This list'],
+      ],
+    },
+  ];
+  if (libraryEnabled()) {
+    groups[0].keys.splice(3, 0, ['1 2 3', 'Upload, Files, Share links']);
+    groups.push(
+      {
+        title: 'Files',
+        keys: [
+          ['/', 'Filter by name'],
+          ['V', 'Gallery or list view'],
+          [`${modKey} A`, 'Select everything shown'],
+          ['Shift Click', 'Select a range'],
+          ['Space', 'Select the focused item'],
+          ['Del', 'Delete selection'],
+          ['Esc', 'Clear selection'],
+        ],
+      },
+      {
+        title: 'Viewer',
+        keys: [
+          ['← →', 'Previous or next file'],
+          ['D', 'Download'],
+          ['Del', 'Delete'],
+          ['Esc', 'Close'],
+        ],
+      }
+    );
+  }
+  openShortcutSheet(groups);
+}
+
+function paletteCommands() {
+  const lib = libraryEnabled();
+  const commands = [
+    { id: 'upload', title: 'Upload files', icon: 'i-upload', keys: 'U', run: openFiles },
+    { id: 'folder', title: 'Upload a folder', icon: 'i-folder-up', run: openFolders },
+    {
+      id: 'note',
+      title: 'Upload text',
+      hint: 'Write or paste a note, link or snippet',
+      icon: 'i-note',
+      keys: 'N',
+      keywords: 'note paste snippet clipboard new',
+      run: () => notes.open(),
+    },
+  ];
+  if (lib) {
+    commands.push(
+      {
+        id: 'view-files',
+        title: 'Go to Files',
+        icon: 'i-folder',
+        keys: '2',
+        run: () => setView('files'),
+      },
+      {
+        id: 'view-shares',
+        title: 'Go to Share links',
+        icon: 'i-link',
+        keys: '3',
+        run: () => setView('shares'),
+      },
+      {
+        id: 'view-upload',
+        title: 'Go to Upload',
+        icon: 'i-upload',
+        keys: '1',
+        run: () => setView('upload'),
+      },
+      {
+        id: 'layout',
+        title: fileListManager.layout === 'grid' ? 'Switch to list view' : 'Switch to gallery view',
+        icon: fileListManager.layout === 'grid' ? 'i-list' : 'i-grid',
+        keys: 'V',
+        keywords: 'grid gallery thumbnails list layout',
+        run: () => {
+          setView('files');
+          fileListManager.toggleLayout();
+        },
+      },
+      {
+        id: 'refresh',
+        title: 'Refresh files',
+        icon: 'i-refresh',
+        keywords: 'reload',
+        run: () => fileListManager.loadFiles(),
+      }
+    );
+  }
+  commands.push(
+    {
+      id: 'theme',
+      title: 'Change theme',
+      hint: `Now: ${THEME_META[getThemePreference()].label}`,
+      icon: 'i-moon',
+      keys: 'T',
+      keywords: 'dark light mode appearance',
+      run: changeTheme,
+    },
+    {
+      id: 'settings',
+      title: 'Transfer settings',
+      icon: 'i-sliders',
+      keywords: 'streams chunk speed confetti sound notifications',
+      run: () => setSettingsOpen(true),
+    },
+    {
+      id: 'party',
+      title: 'Celebrate',
+      hint: 'You earned it',
+      icon: 'i-sparkles',
+      keywords: 'confetti party goat',
+      run: () => confetti({ x: window.innerWidth / 2, y: window.innerHeight / 3, count: 220 }),
+    },
+    {
+      id: 'shortcuts',
+      title: 'Keyboard shortcuts',
+      icon: 'i-keyboard',
+      keys: '?',
+      keywords: 'help keys hotkeys',
+      run: showShortcuts,
+    }
+  );
+  if (window.APP_CONFIG.signedIn) {
+    commands.push({
+      id: 'logout',
+      title: 'Log out',
+      icon: 'i-logout',
+      keywords: 'sign out',
+      run: () => logoutBtn?.click(),
+    });
+  }
+  if (window.APP_CONFIG.adminSignIn) {
+    commands.push({
+      id: 'admin',
+      title: 'Admin sign in',
+      icon: 'i-logout',
+      keywords: 'login manage pin',
+      run: () => {
+        window.location.href = apiUrl('/login.html');
+      },
+    });
+  }
+  return commands;
+}
+
+const palette = new CommandPalette({
+  commands: paletteCommands,
+  files: () => (libraryEnabled() ? fileListManager.allFiles() : []),
+  onFile: (item) => {
+    setView('files');
+    fileListManager.reveal(item);
+  },
+});
+
+const paletteBtn = document.getElementById('paletteBtn');
+const paletteKey = document.getElementById('paletteKey');
+if (paletteKey) paletteKey.textContent = isMac ? '⌘K' : 'Ctrl K';
+paletteBtn?.addEventListener('click', () => palette.open());
+
+document.addEventListener('keydown', (e) => {
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && !e.altKey && e.key.toLowerCase() === 'k') {
+    // Works from anywhere, including text fields, like most apps.
+    if (document.querySelector('dialog[open]:not(.palette)')) return;
+    e.preventDefault();
+    palette.toggle();
+    return;
+  }
+  if (mod || e.altKey || e.defaultPrevented) return;
+  if (isEditable(e.target) || document.querySelector('dialog[open]')) return;
+  const lib = libraryEnabled();
+  const key = e.key;
+  if (key === '?') showShortcuts();
+  else if (key === 'u' || key === 'U') openFiles();
+  else if (key === 'n' || key === 'N') notes.open();
+  else if (key === 't' || key === 'T') changeTheme();
+  else if (lib && (key === 'v' || key === 'V')) {
+    setView('files');
+    fileListManager.toggleLayout();
+  } else if (lib && ['1', '2', '3'].includes(key)) setView(VIEWS[Number(key) - 1]);
+  else return;
+  e.preventDefault();
+});
+
 async function handleDrop(e) {
+  const types = [...(e.dataTransfer.types || [])];
+  if (!types.includes('Files')) {
+    // A dragged text selection or link: offer it as a note.
+    const text = e.dataTransfer.getData('text/plain');
+    if (text?.trim()) notes.open(text);
+    return;
+  }
   const items = e.dataTransfer.items;
   if (items?.[0]?.webkitGetAsEntry) {
     try {

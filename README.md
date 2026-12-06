@@ -201,6 +201,13 @@ For local development setup, troubleshooting, and advanced usage, see the dedica
 - 💾 Configurable file size limits
 - 🎯 File extension filtering
 - 📋 Optional file listing with search, share, download, rename, and delete
+- 👀 Built-in viewer: photos (click to zoom), video, audio with a live visualizer, PDFs, code and text with line numbers, CSV as a table, JSON pretty-printed. Arrow keys, swipe and a filmstrip move between files
+- 🖼️ Gallery view with photo and video thumbnails (videos play on hover), next to the classic list
+- ✅ Multi-select (checkboxes, Shift-click ranges, `Ctrl/⌘ A`) with one-click **Download .zip** and bulk delete
+- 📊 Storage breakdown by type (images, video, audio, documents, code, archives); click a type to see all of it
+- ⌘ Command palette (`Ctrl/⌘ K`): fuzzy-find any file in the library, or jump to any action. Press `?` for every shortcut
+- 📝 Text drops: paste or drag text onto the page (or press `N`) to upload it as a `.txt`, link or JSON file
+- 🎉 Upload progress in the tab title and favicon, confetti when a batch lands, optional chime and background notification
 
 ## Configuration
 
@@ -233,6 +240,7 @@ For local development setup, troubleshooting, and advanced usage, see the dedica
 | UPLOAD_CHUNK_MB                                          | Fixed upload chunk size in MB (0 = adaptive 2–32MB based on measured speed)                                                           | 0                                                             | No       |
 | UPLOAD_INIT_RATE_LIMIT                                   | Max new upload sessions per minute per IP (raise for folders with thousands of files)                                                 | 600                                                           | No       |
 | UPLOAD_CHUNK_RATE_LIMIT                                  | Max chunk requests per minute per IP                                                                                                  | 3000                                                          | No       |
+| PREVIEW_RATE_LIMIT                                       | Max viewer and gallery thumbnail requests per minute per IP (downloads keep their own, stricter limit)                                | 1200                                                          | No       |
 
 - **UPLOAD_DIR** is used in Docker/production. If not set, LOCAL_UPLOAD_DIR is used for local development. If neither is set, the default is `./local_uploads`.
 - **Docker Note:** The Dockerfile now only creates the `uploads` directory inside the container. The host's `./local_uploads` is mounted to `/app/uploads` and should be managed on the host system.
@@ -447,6 +455,7 @@ Both {size} and {storage} use the same formatting rules based on APPRISE_SIZE_UN
 - Public share links and share management are separate routers; management is only mounted behind the PIN
 - Share links to protected items use random, revocable grants
 - File routes refuse the upload root and app data (`.metadata`), and never follow symlinks out of the upload directory; the library, share pages and share ZIPs leave symlinks out
+- Library previews only serve an allowlist of types. Text-like files (HTML and SVG source included) are served as `text/plain`, and every preview carries a sandboxing CSP and `nosniff`, so an uploaded file never runs script on the app's origin, even when opened directly
 - Rate limiting with IP-based tracking and protection against `X-Forwarded-For` spoofing
 - Configurable proxy trust for reverse proxy deployments
 - File extension filtering and filename sanitization

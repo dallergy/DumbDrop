@@ -215,6 +215,13 @@ export class UploadQueue {
     if (el.panel.hidden) return;
 
     const pct = s.totalBytes ? (s.sentBytes / s.totalBytes) * 100 : 0;
+    if (!s.finished && s.running) {
+      window.dispatchEvent(
+        new CustomEvent('dumbdrop:upload-progress', {
+          detail: { fraction: Math.min(1, pct / 100), paused: s.paused },
+        })
+      );
+    }
     el.totalBar.style.width = `${Math.min(100, pct).toFixed(2)}%`;
     el.totalBar.classList.toggle('is-active', s.running && !s.paused && !s.finished);
 
@@ -391,7 +398,15 @@ export class UploadQueue {
         : `${snapshot.filesDone} uploaded, ${snapshot.filesFailed} failed`,
       ok
     );
-    window.dispatchEvent(new CustomEvent('dumbdrop:uploads-finished'));
+    window.dispatchEvent(
+      new CustomEvent('dumbdrop:uploads-finished', {
+        detail: {
+          filesTotal: snapshot.filesTotal,
+          filesDone: snapshot.filesDone,
+          filesFailed: snapshot.filesFailed,
+        },
+      })
+    );
   }
 
   clearFinished() {

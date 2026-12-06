@@ -18,6 +18,10 @@
     <link rel="modulepreload" href="js/transfer-engine.js" />
     <link rel="modulepreload" href="js/file-list.js" />
     <link rel="modulepreload" href="js/theme.js" />
+    <link rel="modulepreload" href="js/fx.js" />
+    <link rel="modulepreload" href="js/preview.js" />
+    <link rel="modulepreload" href="js/palette.js" />
+    <link rel="modulepreload" href="js/notes.js" />
     <script type="application/json" id="app-config">
       {{APP_CONFIG}}
     </script>
@@ -92,6 +96,27 @@
         <symbol id="i-play" viewBox="0 0 24 24" fill="currentColor" stroke="none">
           <path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5Z" />
         </symbol>
+        <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" />
+        </symbol>
+        <symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8 6h13M8 12h13M8 18h13" /><path d="M3 6h.01M3 12h.01M3 18h.01" />
+        </symbol>
+        <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" />
+        </symbol>
+        <symbol id="i-check-square" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="3" /><path d="m8 12 3 3 5-6" />
+        </symbol>
+        <symbol id="i-note" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5Z" /><path d="M15 3v5a1 1 0 0 0 1 1h5" /><path d="M7 13h8M7 17h5" />
+        </symbol>
+        <symbol id="i-keyboard" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="5" width="20" height="14" rx="2" /><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M10 13h4M7 16h10" />
+        </symbol>
+        <symbol id="i-sparkles" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z" /><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8Z" />
+        </symbol>
         <symbol id="i-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
           <path d="M5 12h14" />
         </symbol>
@@ -100,8 +125,9 @@
 
     <div id="dropOverlay" class="drop-overlay" hidden>
       <div class="drop-overlay-inner">
+        <span class="drop-rings" aria-hidden="true"><span></span><span></span><span></span></span>
         <svg class="icon icon-xl" aria-hidden="true"><use href="#i-upload"></use></svg>
-        <p>Drop to add files</p>
+        <p>Drop files, folders or text</p>
       </div>
     </div>
 
@@ -121,6 +147,11 @@
         </nav>
 
         <div class="topbar-actions">
+          <button id="paletteBtn" class="cmdk" type="button" aria-label="Search files and actions" title="Search files and actions">
+            <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+            <span class="cmdk-label">Search</span>
+            <kbd class="cmdk-key" id="paletteKey">Ctrl K</kbd>
+          </button>
           <div class="popover-anchor">
             <button
               id="settingsToggle"
@@ -155,6 +186,19 @@
                 </select>
                 <span class="field-hint">Auto adapts to your connection speed.</span>
               </label>
+              <p class="popover-title popover-sub">When uploads finish</p>
+              <label class="toggle-row">
+                <span>Confetti</span>
+                <input id="settingCelebrate" type="checkbox" class="switch" role="switch" />
+              </label>
+              <label class="toggle-row">
+                <span>Chime</span>
+                <input id="settingSound" type="checkbox" class="switch" role="switch" />
+              </label>
+              <label class="toggle-row" id="settingNotifyRow">
+                <span>Notify when in background</span>
+                <input id="settingNotify" type="checkbox" class="switch" role="switch" />
+              </label>
             </div>
           </div>
           <button id="themeToggle" class="btn btn-ghost btn-icon" type="button" aria-label="Theme" title="Theme">
@@ -171,11 +215,12 @@
     <main class="page" id="dropZone">
       <section class="view" id="uploadView" data-pane="upload" aria-label="Upload">
         <div class="dropzone" id="dropCard">
+          <div class="dropzone-aurora" aria-hidden="true"></div>
           <div class="dropzone-icon" aria-hidden="true">
             <svg class="icon icon-lg"><use href="#i-upload"></use></svg>
           </div>
           <h1 class="dropzone-title">Drop files to upload</h1>
-          <p class="dropzone-sub">Files and folders, or paste from your clipboard.</p>
+          <p class="dropzone-sub">Files, folders, photos or plain text. Paste works too.</p>
           <div class="dropzone-actions">
             <button id="browseFilesBtn" class="btn btn-primary" type="button">Choose files</button>
             <button id="browseFoldersBtn" class="btn btn-secondary" type="button">
@@ -185,6 +230,10 @@
             <button id="cameraBtn" class="btn btn-secondary touch-only" type="button">
               <svg class="icon" aria-hidden="true"><use href="#i-camera"></use></svg>
               Camera
+            </button>
+            <button id="noteBtn" class="btn btn-secondary" type="button" title="Write or paste text as a file (N)">
+              <svg class="icon" aria-hidden="true"><use href="#i-note"></use></svg>
+              Text
             </button>
           </div>
           <p class="dropzone-hint" id="dropHint"></p>
@@ -219,6 +268,9 @@
               <input id="fileSearch" type="search" placeholder="Search" aria-label="Search files" />
               <kbd aria-hidden="true">/</kbd>
             </label>
+            <button id="layoutToggle" class="btn btn-ghost btn-icon" type="button" aria-label="Gallery view" title="Gallery view (V)">
+              <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>
+            </button>
             <button id="refreshFilesBtn" class="btn btn-ghost btn-icon" type="button" aria-label="Refresh files" title="Refresh">
               <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
             </button>
@@ -234,10 +286,15 @@
         <p class="summary">
           <span id="totalFiles">0</span> files · <span id="totalSize">0 B</span> used
         </p>
-        <div class="card list">
+        <div id="storageBreakdown" class="breakdown" hidden></div>
+        <div id="fileGrid" class="grid-view" hidden></div>
+        <div class="card list" id="fileTableCard">
           <table class="data-table">
             <thead>
               <tr>
+                <th class="col-check">
+                  <input type="checkbox" id="selectAll" class="check" aria-label="Select all" />
+                </th>
                 <th><button type="button" class="th-sort" data-sort="name" data-dir="asc">Name</button></th>
                 <th class="col-size"><button type="button" class="th-sort" data-sort="size">Size</button></th>
                 <th class="col-date"><button type="button" class="th-sort" data-sort="date">Modified</button></th>
@@ -245,7 +302,7 @@
               </tr>
             </thead>
             <tbody id="uploadedFilesContent">
-              <tr class="empty-row"><td colspan="4">Loading…</td></tr>
+              <tr class="empty-row"><td colspan="5">Loading…</td></tr>
             </tbody>
           </table>
         </div>
@@ -338,7 +395,42 @@
       </div>
     </aside>
 
+    <div id="bulkBar" class="bulkbar" role="toolbar" aria-label="Selection" hidden>
+      <div class="bulkbar-count">
+        <strong data-ref="count">0 selected</strong>
+        <span data-ref="size" class="muted"></span>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm" data-bulk="all">Select all</button>
+      <button type="button" class="btn btn-primary btn-sm" data-bulk="download">
+        <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
+        <span data-ref="download-label">Download .zip</span>
+      </button>
+      <button type="button" class="btn btn-ghost btn-sm btn-danger-ghost" data-bulk="delete">
+        <svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg>
+        Delete
+      </button>
+      <button type="button" class="btn btn-ghost btn-icon btn-sm" data-bulk="clear" aria-label="Clear selection" title="Clear selection (Esc)">
+        <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+      </button>
+    </div>
+
     <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+
+    <dialog id="noteModal" class="dialog dialog-lg" aria-labelledby="noteTitle">
+      <form class="dialog-body" id="noteForm">
+        <h2 id="noteTitle" class="dialog-title">Upload text</h2>
+        <label class="field">
+          <span class="field-label">File name</span>
+          <input type="text" id="noteName" class="input" autocomplete="off" spellcheck="false" />
+        </label>
+        <textarea id="noteBody" class="input note-body" rows="10" spellcheck="false" placeholder="Type or paste anything: notes, links, code, logs…"></textarea>
+        <p class="field-hint" id="noteCount"></p>
+        <div class="dialog-actions">
+          <button id="cancelNoteBtn" class="btn btn-ghost" type="button">Cancel</button>
+          <button class="btn btn-primary" type="submit">Add to uploads</button>
+        </div>
+      </form>
+    </dialog>
 
     <dialog id="renameModal" class="dialog" aria-labelledby="renameTitle">
       <form class="dialog-body" id="renameForm">

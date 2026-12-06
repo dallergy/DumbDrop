@@ -1,10 +1,37 @@
 /**
  * File library, share links, rename/share dialogs.
- * Folder navigation, sortable table, and overflow menus.
+ * Folder navigation, sortable table or gallery grid, multi-select with bulk
+ * ZIP download and delete, a storage breakdown, and the file viewer.
  */
 
-import { apiUrl, formatFileSize, toast, askConfirm, openDialog, closeDialog } from './utils.js';
-import { fileGlyph } from './icons.js';
+import {
+  apiUrl,
+  formatFileSize,
+  toast,
+  askConfirm,
+  openDialog,
+  closeDialog,
+  readSetting,
+  writeSetting,
+  runPool,
+} from './utils.js';
+import { fileGlyph, fileKind, previewMode, extensionOf } from './icons.js';
+import { Viewer, previewUrl } from './preview.js';
+
+// Storage breakdown categories, in display order.
+const KINDS = [
+  ['image', 'Images'],
+  ['video', 'Video'],
+  ['audio', 'Audio'],
+  ['document', 'Documents'],
+  ['code', 'Code'],
+  ['archive', 'Archives'],
+  ['other', 'Other'],
+];
+const KIND_LABEL = Object.fromEntries(KINDS);
+
+// Node's default header limit is 16 KB; stay well under it for ZIP URLs.
+const MAX_ZIP_URL = 12000;
 
 const spriteIcon = (id) => `<svg class="icon" aria-hidden="true"><use href="#${id}"></use></svg>`;
 
@@ -34,7 +61,7 @@ function emptyRow(title, detail = '', isError = false) {
   const tr = document.createElement('tr');
   tr.className = `empty-row${isError ? ' error' : ''}`;
   const td = document.createElement('td');
-  td.colSpan = 4;
+  td.colSpan = 5;
   const box = document.createElement('div');
   box.className = 'empty-state';
   const strong = document.createElement('strong');
@@ -139,6 +166,22 @@ export class FileListManager {
     this.filter = '';
     this.sortKey = 'name';
     this.sortDir = 'asc';
+    this.grid = document.getElementById('fileGrid');
+    this.tableCard = document.getElementById('fileTableCard');
+    this.layoutBtn = document.getElementById('layoutToggle');
+    this.bulkBar = document.getElementById('bulkBar');
+    this.breakdown = document.getElementById('storageBreakdown');
+    this.selectAllBox = document.getElementById('selectAll');
+    this.layout = readSetting('layout', 'list') === 'grid' ? 'grid' : 'list';
+    this.selected = new Set();
+    this.anchorPath = null;
+    this.kindFilter = '';
+    this.rows = [];
+    this.viewer = new Viewer({
+      onDownload: (item) => this.downloadFile(item.path),
+      onShare: (item) => this.openShare(item.path),
+      onDelete: (item) => this.deleteItem(item.path, item.type),
+    });
 
     if (!window.APP_CONFIG?.showFileList) return;
     this.init();
@@ -171,7 +214,205 @@ export class FileListManager {
     document.querySelectorAll('.th-sort').forEach((btn) => {
       btn.addEventListener('click', () => this.setSort(btn.dataset.sort));
     });
+    this.layoutBtn?.addEventListener('click', () => this.toggleLayout());
+    this.syncLayoutButton();
+    this.selectAllBox?.addEventListener('click', (event) => {
+      event.preventDefault();
+      this.selectAllVisible();
+    });
+    this.bulkBar?.addEventListener('click', (event) => {
+      const act = event.target.closest('[data-bulk]')?.dataset.bulk;
+      if (act === 'download') this.downloadSelected();
+      else if (act === 'delete') this.deleteSelected();
+      else if (act === 'clear') this.clearSelection();
+      else if (act === 'all') this.selectAllVisible();
+    });
+    document.addEventListener('keydown', (event) => this.onLibraryKey(event));
     this.loadFiles();
+  }
+
+  /** Library-only shortcuts; app-wide ones live in app.js. */
+  onLibraryKey(event) {
+    if (document.body.dataset.view !== 'files') return;
+    if (document.querySelector('dialog[open]')) return;
+    if (event.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+    const mod = event.metaKey || event.ctrlKey;
+    if (mod && event.key.toLowerCase() === 'a') {
+      event.preventDefault();
+      this.selectAllVisible(true);
+    } else if (event.key === 'Escape' && this.selected.size) {
+      this.clearSelection();
+    } else if ((event.key === 'Delete' || event.key === 'Backspace') && this.selected.size) {
+      event.preventDefault();
+      this.deleteSelected();
+    }
+  }
+
+  // ----- layout -----
+
+  toggleLayout() {
+    this.layout = this.layout === 'grid' ? 'list' : 'grid';
+    writeSetting('layout', this.layout);
+    this.syncLayoutButton();
+    this.render();
+  }
+
+  syncLayoutButton() {
+    if (!this.layoutBtn) return;
+    const toGrid = this.layout !== 'grid';
+    this.layoutBtn.querySelector('use')?.setAttribute('href', toGrid ? '#i-grid' : '#i-list');
+    const label = toGrid ? 'Gallery view (V)' : 'List view (V)';
+    this.layoutBtn.setAttribute('aria-label', label);
+    this.layoutBtn.title = label;
+  }
+
+  // ----- selection -----
+
+  /** Select or toggle an item; with range, select everything from the last anchor. */
+  toggleSelect(item, range = false) {
+    const paths = this.rows.map((row) => row.path);
+    const from = paths.indexOf(this.anchorPath);
+    const to = paths.indexOf(item.path);
+    if (range && from >= 0 && to >= 0) {
+      const [lo, hi] = from < to ? [from, to] : [to, from];
+      for (let i = lo; i <= hi; i += 1) this.selected.add(paths[i]);
+    } else {
+      if (this.selected.has(item.path)) this.selected.delete(item.path);
+      else this.selected.add(item.path);
+      this.anchorPath = item.path;
+    }
+    this.syncSelection();
+  }
+
+  /** Select every visible item, or clear when they are all selected already. */
+  selectAllVisible(forceSelect = false) {
+    const all = this.rows.length && this.rows.every((row) => this.selected.has(row.path));
+    if (all && !forceSelect) this.selected.clear();
+    else this.rows.forEach((row) => this.selected.add(row.path));
+    this.syncSelection();
+  }
+
+  clearSelection() {
+    this.selected.clear();
+    this.anchorPath = null;
+    this.syncSelection();
+  }
+
+  selectedItems() {
+    const byPath = new Map(this.flatten(this.items).map((item) => [item.path, item]));
+    return [...this.selected].map((p) => byPath.get(p)).filter(Boolean);
+  }
+
+  /** Reflect the selection on rows, tiles, the header checkbox and the bulk bar. */
+  syncSelection() {
+    document
+      .querySelectorAll('#uploadedFilesContent [data-path], #fileGrid [data-path]')
+      .forEach((node) => {
+        const on = this.selected.has(node.dataset.path);
+        node.classList.toggle('is-selected', on);
+        const box = node.querySelector('.check');
+        if (box) box.checked = on;
+        if (node.matches('tr')) node.setAttribute('aria-selected', String(on));
+      });
+    const visibleSelected = this.rows.filter((row) => this.selected.has(row.path)).length;
+    if (this.selectAllBox) {
+      this.selectAllBox.checked = this.rows.length > 0 && visibleSelected === this.rows.length;
+      this.selectAllBox.indeterminate = visibleSelected > 0 && visibleSelected < this.rows.length;
+    }
+    const count = this.selected.size;
+    document.body.classList.toggle('has-selection', count > 0);
+    if (!this.bulkBar) return;
+    this.bulkBar.hidden = count === 0;
+    if (!count) return;
+    const items = this.selectedItems();
+    const bytes = items.reduce((sum, item) => sum + (item.size || 0), 0);
+    this.bulkBar.querySelector('[data-ref="count"]').textContent = `${count} selected`;
+    this.bulkBar.querySelector('[data-ref="size"]').textContent = formatFileSize(bytes);
+    const single = items.length === 1 && items[0].type === 'file';
+    this.bulkBar.querySelector('[data-ref="download-label"]').textContent = single
+      ? 'Download'
+      : 'Download .zip';
+  }
+
+  /** Selected paths minus any whose parent folder is also selected. */
+  topLevelSelection() {
+    const paths = [...this.selected].sort();
+    return paths.filter((p) => !paths.some((other) => other !== p && p.startsWith(`${other}/`)));
+  }
+
+  downloadSelected() {
+    const items = this.selectedItems();
+    if (items.length === 1 && items[0].type === 'file') {
+      this.downloadFile(items[0].path);
+      return;
+    }
+    const query = this.topLevelSelection()
+      .map((p) => `path=${encodeURIComponent(p)}`)
+      .join('&');
+    const url = apiUrl(`/api/files/zip?${query}`);
+    if (url.length > MAX_ZIP_URL) {
+      toast('Too many items for one archive. Select their folder instead.', false);
+      return;
+    }
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = '';
+    link.click();
+    toast(`Preparing ZIP of ${items.length} item${items.length === 1 ? '' : 's'}…`);
+  }
+
+  async deleteSelected() {
+    const paths = this.topLevelSelection();
+    if (!paths.length) return;
+    const ok = await askConfirm({
+      title: `Delete ${paths.length} item${paths.length === 1 ? '' : 's'}?`,
+      message:
+        'Selected files and folders, with everything inside them, will be permanently deleted.',
+      ok: 'Delete',
+    });
+    if (!ok) return;
+    let failed = 0;
+    await runPool(paths, 4, async (itemPath) => {
+      try {
+        const response = await fetch(apiUrl(`/api/files/${encodePath(itemPath)}`), {
+          method: 'DELETE',
+        });
+        if (!response.ok && response.status !== 404) failed += 1;
+      } catch {
+        failed += 1;
+      }
+    });
+    const done = paths.length - failed;
+    toast(
+      failed ? `${done} deleted, ${failed} failed` : `Deleted ${done} item${done === 1 ? '' : 's'}`,
+      !failed
+    );
+    this.clearSelection();
+    window.dispatchEvent(new CustomEvent('dumbdrop:files-changed'));
+    this.loadFiles();
+  }
+
+  // ----- viewer -----
+
+  /** Every file in the library, flattened, for the command palette. */
+  allFiles() {
+    return this.flatten(this.items).filter((item) => item.type === 'file');
+  }
+
+  openPreview(item, list = this.rows) {
+    const files = list.filter((entry) => entry.type === 'file');
+    this.viewer.open(files, Math.max(0, files.indexOf(item)));
+  }
+
+  /** Go to the file's folder, then open it in the viewer among its siblings. */
+  reveal(item) {
+    this.filter = '';
+    this.kindFilter = '';
+    if (this.searchInput) this.searchInput.value = '';
+    this.cwd = parentPath(item.path);
+    this.render();
+    const match = this.rows.find((row) => row.path === item.path) || item;
+    this.openPreview(match);
   }
 
   closeMenu() {
@@ -255,40 +496,137 @@ export class FileListManager {
     this.totalFilesSpan.nextSibling.textContent = count === 1 ? ' file · ' : ' files · ';
     this.totalSizeSpan.textContent = formatFileSize(this.totalSize);
     this.renderBreadcrumb();
+    this.renderBreakdown();
 
     let rows;
-    if (this.filter) {
-      rows = this.flatten(this.items).filter((item) =>
-        item.name.toLowerCase().includes(this.filter)
+    if (this.filter || this.kindFilter) {
+      rows = this.flatten(this.items).filter(
+        (item) =>
+          (!this.filter || item.name.toLowerCase().includes(this.filter)) &&
+          (!this.kindFilter || fileKind(item) === this.kindFilter)
       );
     } else {
       rows = this.itemsAtCwd();
     }
     rows = this.sortItems(rows);
+    this.rows = rows;
+
+    // Drop selections for items that were deleted or renamed elsewhere.
+    const existing = new Set(this.flatten(this.items).map((item) => item.path));
+    for (const p of this.selected) if (!existing.has(p)) this.selected.delete(p);
+
+    const grid = this.layout === 'grid';
+    document.body.dataset.layout = this.layout;
+    if (this.tableCard) this.tableCard.hidden = grid;
+    if (this.grid) this.grid.hidden = !grid;
 
     if (!rows.length) {
-      const empty = this.filter
-        ? emptyRow('No matches', `Nothing named “${this.filter}”.`)
-        : this.cwd.length
-          ? emptyRow('This folder is empty')
-          : emptyRow('No files yet', 'Drop files anywhere on this page to upload.');
-      this.uploadedFilesContent.replaceChildren(empty);
+      const [title, detail] = this.filter
+        ? ['No matches', `Nothing named “${this.filter}”.`]
+        : this.kindFilter
+          ? [`No ${KIND_LABEL[this.kindFilter].toLowerCase()}`, '']
+          : this.cwd.length
+            ? ['This folder is empty', '']
+            : ['No files yet', 'Drop files anywhere on this page to upload.'];
+      this.uploadedFilesContent.replaceChildren(emptyRow(title, detail));
+      if (this.grid) {
+        const box = emptyRow(title, detail).querySelector('.empty-state');
+        box.classList.add('grid-empty');
+        this.grid.replaceChildren(box);
+      }
+      this.syncSelection();
       return;
     }
 
     const frag = document.createDocumentFragment();
-    rows.forEach((item) => frag.appendChild(this.createRow(item)));
-    this.uploadedFilesContent.replaceChildren(frag);
+    if (grid) {
+      rows.forEach((item) => frag.appendChild(this.createTile(item)));
+      this.grid.replaceChildren(frag);
+      this.uploadedFilesContent.replaceChildren();
+      this.observeTiles();
+    } else {
+      rows.forEach((item) => frag.appendChild(this.createRow(item)));
+      this.uploadedFilesContent.replaceChildren(frag);
+      this.grid?.replaceChildren();
+    }
+    this.syncSelection();
+  }
+
+  /** Stacked bar of storage by file kind; each legend entry filters the library. */
+  renderBreakdown() {
+    if (!this.breakdown) return;
+    const totals = Object.fromEntries(KINDS.map(([kind]) => [kind, { bytes: 0, count: 0 }]));
+    for (const item of this.flatten(this.items)) {
+      if (item.type !== 'file') continue;
+      const bucket = totals[fileKind(item)];
+      bucket.bytes += item.size;
+      bucket.count += 1;
+    }
+    const total = Object.values(totals).reduce((sum, t) => sum + t.bytes, 0);
+    const files = Object.values(totals).reduce((sum, t) => sum + t.count, 0);
+    this.breakdown.hidden = files === 0;
+    if (!files) return;
+
+    const bar = document.createElement('div');
+    bar.className = 'breakdown-bar';
+    bar.setAttribute('role', 'img');
+    const legend = document.createElement('div');
+    legend.className = 'breakdown-legend';
+    const described = [];
+    for (const [kind, label] of KINDS) {
+      const { bytes, count } = totals[kind];
+      if (!count) continue;
+      const share = total ? bytes / total : 0;
+      const seg = document.createElement('span');
+      seg.className = 'breakdown-seg';
+      seg.dataset.kind = kind;
+      seg.style.flexGrow = String(Math.max(share, 0.004));
+      seg.title = `${label}: ${formatFileSize(bytes)} (${Math.round(share * 100)}%)`;
+      if (this.kindFilter && this.kindFilter !== kind) seg.classList.add('is-dim');
+      bar.appendChild(seg);
+      described.push(`${label} ${formatFileSize(bytes)}`);
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'breakdown-key';
+      btn.dataset.kind = kind;
+      btn.setAttribute('aria-pressed', String(this.kindFilter === kind));
+      btn.title = `Show only ${label.toLowerCase()}`;
+      const dot = document.createElement('span');
+      dot.className = 'breakdown-dot';
+      const name = document.createElement('span');
+      name.textContent = label;
+      const size = document.createElement('span');
+      size.className = 'breakdown-size';
+      size.textContent = `${count} · ${formatFileSize(bytes)}`;
+      btn.append(dot, name, size);
+      btn.addEventListener('click', () => this.setKindFilter(kind));
+      legend.appendChild(btn);
+    }
+    bar.setAttribute('aria-label', `Storage by type: ${described.join(', ')}`);
+    this.breakdown.replaceChildren(bar, legend);
+  }
+
+  setKindFilter(kind) {
+    this.kindFilter = this.kindFilter === kind ? '' : kind;
+    if (this.kindFilter) this.cwd = [];
+    this.render();
   }
 
   renderBreadcrumb() {
     if (!this.breadcrumb) return;
     this.breadcrumb.replaceChildren();
     const root = this.crumbButton('Files', []);
-    if (!this.cwd.length && !this.filter) root.setAttribute('aria-current', 'location');
+    if (!this.cwd.length && !this.filter && !this.kindFilter) {
+      root.setAttribute('aria-current', 'location');
+    }
     this.breadcrumb.appendChild(root);
-    if (this.filter) {
-      this.breadcrumb.append(this.crumbSep(), this.crumbLabel(`Results for “${this.filter}”`));
+    if (this.filter || this.kindFilter) {
+      const kind = this.kindFilter ? KIND_LABEL[this.kindFilter] : '';
+      const label = this.filter
+        ? `${kind ? `${kind} matching` : 'Results for'} “${this.filter}”`
+        : `All ${kind.toLowerCase()}`;
+      this.breadcrumb.append(this.crumbSep(), this.crumbLabel(label));
       return;
     }
     this.cwd.forEach((segment, index) => {
@@ -308,6 +646,7 @@ export class FileListManager {
     btn.title = label;
     btn.addEventListener('click', () => {
       this.filter = '';
+      this.kindFilter = '';
       if (this.searchInput) this.searchInput.value = '';
       this.cwd = path;
       this.render();
@@ -331,10 +670,53 @@ export class FileListManager {
     return span;
   }
 
+  /** Click handling shared by table rows and gallery tiles. */
+  activate(item, event) {
+    if (event.shiftKey || event.metaKey || event.ctrlKey || this.selected.size) {
+      this.toggleSelect(item, event.shiftKey);
+      return;
+    }
+    if (item.type === 'directory') this.openFolder(item);
+    else this.openPreview(item);
+  }
+
+  selectBox(item) {
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.className = 'check';
+    box.checked = this.selected.has(item.path);
+    box.setAttribute('aria-label', `Select ${item.name}`);
+    box.addEventListener('click', (event) => {
+      event.stopPropagation();
+      // The selection set is the source of truth; syncSelection sets .checked.
+      this.toggleSelect(item, event.shiftKey);
+    });
+    return box;
+  }
+
+  bindActivation(node, item) {
+    node.tabIndex = 0;
+    node.dataset.path = item.path;
+    node.addEventListener('click', (event) => {
+      if (event.target.closest('button, input, a')) return;
+      this.activate(item, event);
+    });
+    node.addEventListener('keydown', (event) => {
+      if (event.target !== node) return;
+      if (event.key === 'Enter') this.activate(item, event);
+      else if (event.key === ' ') this.toggleSelect(item, event.shiftKey);
+      else return;
+      event.preventDefault();
+    });
+  }
+
   createRow(item) {
     const isDir = item.type === 'directory';
     const tr = document.createElement('tr');
     if (isDir) tr.className = 'is-dir';
+    const checkTd = document.createElement('td');
+    checkTd.className = 'col-check';
+    checkTd.appendChild(this.selectBox(item));
 
     const nameTd = document.createElement('td');
     const cell = document.createElement('div');
@@ -394,16 +776,111 @@ export class FileListManager {
     );
     actionTd.appendChild(actions);
 
-    tr.append(nameTd, sizeTd, dateTd, actionTd);
-    tr.addEventListener('click', (event) => {
-      if (event.target.closest('button')) return;
-      if (isDir) this.openFolder(item);
-    });
-    tr.addEventListener('dblclick', (event) => {
-      if (event.target.closest('button')) return;
-      if (!isDir) this.downloadFile(item.path);
-    });
+    tr.append(checkTd, nameTd, sizeTd, dateTd, actionTd);
+    this.bindActivation(tr, item);
     return tr;
+  }
+
+  createTile(item) {
+    const isDir = item.type === 'directory';
+    const kind = fileKind(item);
+    const mode = previewMode(item);
+    const tile = document.createElement('div');
+    tile.className = `tile${isDir ? ' is-dir' : ''}`;
+    tile.setAttribute('role', 'button');
+    tile.setAttribute('aria-label', isDir ? `Open folder ${item.name}` : `Preview ${item.name}`);
+
+    const thumb = document.createElement('div');
+    thumb.className = 'tile-thumb';
+    thumb.dataset.kind = kind;
+    const glyph = document.createElement('span');
+    glyph.className = 'tile-glyph';
+    glyph.innerHTML = fileGlyph(item);
+    thumb.appendChild(glyph);
+    if (mode === 'image') {
+      const img = document.createElement('img');
+      img.alt = '';
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.addEventListener('load', () => thumb.classList.add('has-media'));
+      img.addEventListener('error', () => img.remove());
+      img.src = previewUrl(item);
+      thumb.appendChild(img);
+    } else if (mode === 'video') {
+      // Loaded when the tile scrolls into view; plays muted on hover.
+      const video = document.createElement('video');
+      video.muted = true;
+      video.loop = true;
+      video.playsInline = true;
+      video.preload = 'none';
+      video.dataset.src = `${previewUrl(item)}#t=0.5`;
+      video.addEventListener('loadeddata', () => thumb.classList.add('has-media'));
+      video.addEventListener('error', () => video.remove());
+      thumb.appendChild(video);
+      tile.addEventListener('pointerenter', () => {
+        if (video.src) video.play().catch(() => {});
+      });
+      tile.addEventListener('pointerleave', () => video.pause());
+    }
+    if (mode === 'video' || mode === 'audio') {
+      const badge = document.createElement('span');
+      badge.className = 'tile-play';
+      badge.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-play"></use></svg>';
+      thumb.appendChild(badge);
+    }
+    const ext = extensionOf(item);
+    if (!isDir && ext && mode !== 'image') {
+      const tag = document.createElement('span');
+      tag.className = 'tile-ext';
+      tag.textContent = ext.slice(1, 6).toUpperCase();
+      thumb.appendChild(tag);
+    }
+
+    const info = document.createElement('div');
+    info.className = 'tile-info';
+    const name = document.createElement('div');
+    name.className = 'tile-name';
+    name.textContent = item.name;
+    name.title = item.path;
+    const meta = document.createElement('div');
+    meta.className = 'tile-meta';
+    meta.textContent = isDir
+      ? `${this.folderSummary(item)} · ${formatFileSize(item.size)}`
+      : `${formatFileSize(item.size)} · ${formatDate(item.uploadDate)}`;
+    info.append(name, meta);
+
+    const check = this.selectBox(item);
+    check.classList.add('tile-check');
+    const more = iconButton(
+      'i-more',
+      `More actions for ${item.name}`,
+      (btn) => this.openMenu(btn, item),
+      'tile-more'
+    );
+    tile.append(thumb, check, more, info);
+    this.bindActivation(tile, item);
+    return tile;
+  }
+
+  /** Start loading video thumbnails only when their tiles are on screen. */
+  observeTiles() {
+    this.tileObserver?.disconnect();
+    const videos = this.grid.querySelectorAll('video[data-src]');
+    if (!videos.length) return;
+    this.tileObserver = new IntersectionObserver(
+      (entries, observer) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const video = entry.target;
+          video.preload = 'metadata';
+          video.src = video.dataset.src;
+          delete video.dataset.src;
+          observer.unobserve(video);
+        }
+      },
+      { rootMargin: '200px' }
+    );
+    videos.forEach((video) => this.tileObserver.observe(video));
   }
 
   folderSummary(dir) {
@@ -413,6 +890,7 @@ export class FileListManager {
 
   openFolder(item) {
     this.filter = '';
+    this.kindFilter = '';
     if (this.searchInput) this.searchInput.value = '';
     this.cwd = item.path.split('/').filter(Boolean);
     this.render();
@@ -421,14 +899,30 @@ export class FileListManager {
   openMenu(anchor, item) {
     const entries = [];
     if (item.type === 'file') {
-      entries.push({
-        icon: 'i-download',
-        label: 'Download',
-        run: () => this.downloadFile(item.path),
-      });
+      entries.push(
+        { icon: 'i-eye', label: 'Preview', run: () => this.openPreview(item) },
+        { icon: 'i-download', label: 'Download', run: () => this.downloadFile(item.path) }
+      );
     } else {
-      entries.push({ icon: 'i-folder', label: 'Open', run: () => this.openFolder(item) });
+      entries.push(
+        { icon: 'i-folder', label: 'Open', run: () => this.openFolder(item) },
+        {
+          icon: 'i-download',
+          label: 'Download as .zip',
+          run: () => {
+            const link = document.createElement('a');
+            link.href = apiUrl(`/api/files/zip?path=${encodeURIComponent(item.path)}`);
+            link.download = '';
+            link.click();
+          },
+        }
+      );
     }
+    entries.push({
+      icon: 'i-check-square',
+      label: this.selected.has(item.path) ? 'Deselect' : 'Select',
+      run: () => this.toggleSelect(item),
+    });
     entries.push(
       { icon: 'i-link', label: 'Share…', run: () => this.openShare(item.path) },
       {
@@ -546,7 +1040,7 @@ export class FileListManager {
           : `“${itemName}” will be permanently deleted.`,
       ok: 'Delete',
     });
-    if (!ok) return;
+    if (!ok) return false;
     try {
       const response = await fetch(apiUrl(`/api/files/${encodePath(itemPath)}`), {
         method: 'DELETE',
@@ -556,10 +1050,13 @@ export class FileListManager {
         throw new Error(error.error || 'Delete failed');
       }
       toast(`${itemType === 'directory' ? 'Folder' : 'File'} deleted`);
+      this.selected.delete(itemPath);
       window.dispatchEvent(new CustomEvent('dumbdrop:files-changed'));
       this.loadFiles();
+      return true;
     } catch (error) {
       toast(error.message, false);
+      return false;
     }
   }
 

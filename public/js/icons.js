@@ -28,9 +28,20 @@ const ICONS = {
   ),
 };
 
-const IMAGE = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.avif', '.bmp', '.heic']);
-const VIDEO = new Set(['.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v']);
-const AUDIO = new Set(['.mp3', '.wav', '.flac', '.aac', '.ogg', '.m4a']);
+const IMAGE = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.svg',
+  '.avif',
+  '.bmp',
+  '.heic',
+  '.ico',
+]);
+const VIDEO = new Set(['.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v', '.ogv']);
+const AUDIO = new Set(['.mp3', '.wav', '.flac', '.aac', '.ogg', '.oga', '.opus', '.m4a']);
 const ARCHIVE = new Set(['.zip', '.tar', '.gz', '.tgz', '.7z', '.rar']);
 const CODE = new Set([
   '.js',
@@ -43,9 +54,83 @@ const CODE = new Set([
   '.c',
   '.css',
   '.html',
+  '.htm',
   '.sh',
+  '.mjs',
+  '.cjs',
+  '.tsx',
+  '.jsx',
+  '.rb',
+  '.php',
+  '.kt',
+  '.swift',
+  '.cpp',
+  '.h',
+  '.hpp',
+  '.cs',
+  '.sql',
+  '.yml',
+  '.yaml',
+  '.toml',
+  '.xml',
+  '.scss',
+  '.lua',
+  '.vue',
+  '.svelte',
 ]);
 const TEXT = new Set(['.txt', '.md', '.pdf', '.csv', '.doc', '.docx', '.rtf']);
+
+// What the viewer can show. Must stay in step with the server's preview
+// allowlist in src/routes/files.js; anything else falls back to a download card.
+const PREVIEW_IMAGE = new Set([...IMAGE]);
+const PREVIEW_VIDEO = new Set(['.mp4', '.m4v', '.webm', '.mov', '.ogv']);
+const PREVIEW_AUDIO = new Set(['.mp3', '.wav', '.ogg', '.oga', '.opus', '.m4a', '.aac', '.flac']);
+const PREVIEW_TEXT = new Set(
+  (
+    '.txt .md .markdown .csv .tsv .log .json .jsonl .ndjson .xml .yml .yaml .toml .ini .conf ' +
+    '.cfg .properties .js .mjs .cjs .ts .tsx .jsx .py .rb .go .rs .java .kt .kts .swift .c .h ' +
+    '.cpp .hpp .cc .cs .php .pl .lua .r .sql .sh .bash .zsh .fish .ps1 .bat .css .scss .less ' +
+    '.html .htm .vue .svelte .graphql .proto .dockerfile .tf .nix .diff .patch .srt .vtt .tex'
+  ).split(' ')
+);
+
+/** Lower-case extension with the dot, or '' when there is none. */
+export function extensionOf(item) {
+  if (item.extension) return item.extension.toLowerCase();
+  const dot = item.name.lastIndexOf('.');
+  return dot > 0 ? item.name.slice(dot).toLowerCase() : '';
+}
+
+/**
+ * Broad category used for the storage breakdown and gallery tiles.
+ * @returns {'folder'|'image'|'video'|'audio'|'document'|'code'|'archive'|'other'}
+ */
+export function fileKind(item) {
+  if (item.type === 'directory') return 'folder';
+  const ext = extensionOf(item);
+  if (IMAGE.has(ext)) return 'image';
+  if (VIDEO.has(ext)) return 'video';
+  if (AUDIO.has(ext)) return 'audio';
+  if (ARCHIVE.has(ext)) return 'archive';
+  if (CODE.has(ext)) return 'code';
+  if (TEXT.has(ext) || PREVIEW_TEXT.has(ext)) return 'document';
+  return 'other';
+}
+
+/**
+ * How the viewer should render a file, or null when it has no preview.
+ * @returns {'image'|'video'|'audio'|'pdf'|'text'|null}
+ */
+export function previewMode(item) {
+  if (item.type === 'directory') return null;
+  const ext = extensionOf(item);
+  if (PREVIEW_IMAGE.has(ext)) return 'image';
+  if (PREVIEW_VIDEO.has(ext)) return 'video';
+  if (PREVIEW_AUDIO.has(ext)) return 'audio';
+  if (ext === '.pdf') return 'pdf';
+  if (PREVIEW_TEXT.has(ext)) return 'text';
+  return null;
+}
 
 export function fileGlyph(item) {
   if (item.type === 'directory') return ICONS.folder;
