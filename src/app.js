@@ -23,6 +23,7 @@ const {
   pinVerifyLimiter,
   pinStatusLimiter,
   downloadLimiter,
+  previewLimiter,
 } = require('./middleware/rateLimiter');
 const { injectDemoBanner, demoMiddleware } = require('./utils/demoMode');
 const { originValidationMiddleware, getCorsOptions } = require('./middleware/cors');
@@ -95,6 +96,7 @@ app.use((req, res, next) => {
 // Import routes
 const { router: uploadRouter } = require('./routes/upload');
 const fileRoutes = require('./routes/files');
+const { previewRouter } = require('./routes/files');
 const authRoutes = require('./routes/auth');
 const {
   publicRouter: publicShareRoutes,
@@ -134,6 +136,8 @@ if (config.managementMode === 'off') {
   // Management: create/list/edit/delete shares, and the file library.
   app.use('/api/files/share', requireManage, manageShareRoutes);
   app.use('/api/files/shares', requireManage, manageShareRoutes);
+  // Previews are mounted first so gallery thumbnails get their own, looser limit.
+  app.use('/api/files/preview', requireManage, previewLimiter, previewRouter);
   app.use('/api/files', requireManage, downloadLimiter, fileRoutes);
 
   // Public share links. Share PIN guesses use the strict PIN limiter.

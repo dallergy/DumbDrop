@@ -108,7 +108,25 @@ const downloadLimiter = createLimiter({
   keyGenerator: (req) => ipKeyGenerator(getClientIp(req))
 });
 
+/**
+ * Rate limiter for inline previews and gallery thumbnails.
+ * A gallery of a busy folder asks for dozens of images at once, so this is
+ * looser than the download limit. Responses are cacheable, so repeat views
+ * are mostly answered by the browser cache (304) instead.
+ */
+const previewLimiter = createLimiter({
+  windowMs: 60 * 1000,
+  max: envLimit('PREVIEW_RATE_LIMIT', 1200),
+  message: {
+    error: 'Preview rate limit exceeded. Please wait a moment.'
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => ipKeyGenerator(getClientIp(req))
+});
+
 module.exports = {
+  previewLimiter,
   initUploadLimiter,
   chunkUploadLimiter,
   pinVerifyLimiter,
