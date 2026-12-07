@@ -96,6 +96,7 @@ app.use((req, res, next) => {
 const { router: uploadRouter } = require('./routes/upload');
 const fileRoutes = require('./routes/files');
 const authRoutes = require('./routes/auth');
+const { startRetentionSchedule } = require('./utils/retention');
 const {
   publicRouter: publicShareRoutes,
   manageRouter: manageShareRoutes,
@@ -176,6 +177,7 @@ function indexAppConfig(req) {
     showFileList: manage && (config.showFileList || (adminMode && role === 'admin')),
     uploadOnly: !manage,
     maxStorageBytes: config.maxStorageBytes,
+    fileRetentionDays: config.fileRetentionDays,
     // Protected shares use DUMBDROP_PIN.
     pinEnabled: Boolean(config.pin),
     signedIn: Boolean(role),
@@ -313,6 +315,10 @@ async function initialize() {
     logger.info(managementLog[config.managementMode]);
     if (config.maxStorageBytes > 0) {
       logger.info(`Storage quota set to ${config.maxStorageBytes / (1024 * 1024)}MB`);
+    }
+    if (config.fileRetentionDays > 0) {
+      logger.info(`Files older than ${config.fileRetentionDays} day(s) are deleted automatically`);
+      startRetentionSchedule();
     }
     logger.info(`Auto upload is ${config.autoUpload ? 'enabled' : 'disabled'}`);
     if (config.appriseUrl) {

@@ -265,6 +265,42 @@ async function cleanupExpiredShares() {
   for (const token of expired) await deleteShareArchive(token);
 }
 
+/**
+ * Drop shares whose file or folder no longer exists (e.g. after retention).
+ * @returns {Promise<number>} how many shares were removed
+ */
+async function removeSharesForMissingItems() {
+  const shares = await readShares();
+  const missing = [];
+  for (const [token, share] of Object.entries(shares)) {
+    const checked = checkUserPath(share.path);
+    const itemPath = checked.ok ? path.join(config.uploadDir, checked.path) : null;
+    let exists = false;
+    if (itemPath) {
+      try {
+        await fsp.lstat(itemPath);
+        exists = true;
+      } catch {
+        exists = false;
+      }
+    }
+    if (!exists) missing.push(token);
+  }
+  if (missing.length === 0) return 0;
+  const removed = await updateShares((current) => {
+    const tokens = [];
+    for (const token of missing) {
+      if (Object.hasOwn(current, token)) {
+        delete current[token];
+        tokens.push(token);
+      }
+    }
+    return tokens;
+  });
+  for (const token of removed) await deleteShareArchive(token);
+  return removed.length;
+}
+
 // ---------------------------------------------------------------------------
 // Management routes (owner only; guarded where mounted)
 // ---------------------------------------------------------------------------
@@ -494,4 +530,5 @@ module.exports = {
   updateShares,
   removeShare,
   cleanupExpiredShares,
+  removeSharesForMissingItems,
 };

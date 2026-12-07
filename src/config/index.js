@@ -17,6 +17,7 @@ const fs = require('fs'); // Get version from package.json
  * SHOW_FILE_LIST      - Enable file listing in frontend (true/false, default: false)
  * UPLOAD_ONLY         - Disable list, download, rename, delete, and shares (true/false)
  * MAX_STORAGE_MB      - Total upload-directory quota in MB (0 or unset = unlimited)
+ * FILE_RETENTION_DAYS - Delete uploaded files older than this many days (0 or unset = keep forever)
  * DUMBDROP_PIN        - Security PIN for uploads (required in production)
  * DUMBDROP_ADMIN_PIN  - Optional second PIN; when set, only it unlocks file management
  * ALLOW_INSECURE_NO_PIN - Set true to boot production without a PIN
@@ -183,6 +184,19 @@ const config = {
       throw new Error('MAX_STORAGE_MB must be a non-negative number');
     }
     return Math.floor(sizeInMB * 1024 * 1024);
+  })(),
+  /**
+   * Uploaded files older than this many days are deleted (0 = keep forever).
+   * Set via FILE_RETENTION_DAYS. Age is the file's modification time.
+   */
+  fileRetentionDays: (() => {
+    const raw = process.env.FILE_RETENTION_DAYS;
+    if (raw === undefined || raw === '') return 0;
+    const days = Number(raw);
+    if (!Number.isFinite(days) || days < 0) {
+      throw new Error('FILE_RETENTION_DAYS must be a non-negative number');
+    }
+    return days;
   })(),
 
   // =====================

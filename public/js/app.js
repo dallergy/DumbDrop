@@ -142,6 +142,10 @@ function renderDropHint() {
   const parts = [];
   if (Number.isFinite(limit) && limit > 0) parts.push(`Up to ${formatFileSize(limit)} per file`);
   if (storageText) parts.push(storageText);
+  const retentionDays = Number(window.APP_CONFIG.fileRetentionDays);
+  if (retentionDays > 0) {
+    parts.push(`Files are deleted after ${retentionDays} day${retentionDays === 1 ? '' : 's'}`);
+  }
   if (window.APP_CONFIG.uploadOnly) parts.push('Upload only');
   if (window.APP_CONFIG.autoUpload) parts.push('Uploads start immediately');
   dropHint.textContent = parts.join(' · ');

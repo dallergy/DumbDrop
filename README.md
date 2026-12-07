@@ -216,6 +216,7 @@ For local development setup, troubleshooting, and advanced usage, see the dedica
 | ALLOW_INSECURE_NO_PIN                                    | Allow production to boot with no `DUMBDROP_PIN` (anyone can upload; with `DUMBDROP_ADMIN_PIN` set, management still needs it)        | false                                                         | No       |
 | UPLOAD_ONLY                                              | Drop-box mode: 404 for list, download, rename, delete, and shares. Uploads, auth, and health stay available. Ignored when `DUMBDROP_ADMIN_PIN` is set (the admin can still manage) | false                                                         | No       |
 | MAX_STORAGE_MB                                           | Total quota in MB for uploaded files, including uploads in progress. `0` or unset is unlimited                                       | unlimited                                                     | No       |
+| FILE_RETENTION_DAYS                                      | Delete uploaded files older than this many days (by modification time), checked at startup and hourly. `0` or unset keeps files forever | 0 (keep forever)                                              | No       |
 | DUMBDROP_TITLE                                           | Site title displayed in header                                                                                                        | DumbDrop                                                      | No       |
 | APPRISE_URL                                              | Apprise URL for notifications                                                                                                         | None                                                          | No       |
 | APPRISE_MESSAGE                                          | Notification message template                                                                                                         | New file uploaded {filename} ({size}), Storage used {storage} | No       |
@@ -397,6 +398,10 @@ Set `UPLOAD_ONLY=true` when the instance is a drop box and nobody needs to manag
 ### Storage quota
 
 Set `MAX_STORAGE_MB` to cap the space uploaded files can use. `POST /api/upload/init` returns **507** with a message like *"Not enough storage space: 120 MB left, this file needs 300 MB"* when stored files plus uploads in progress plus the new file would pass the cap. Space held by an upload in progress is released on cancel, completion, or stale-session cleanup. The upload page shows the free space, and `GET /api/upload/storage` returns `{ quota: { limit, used, reserved, free } }`. App data under `.metadata` (upload state, share list, cached share ZIPs) is not counted. `0` or unset means no cap.
+
+### File retention
+
+Set `FILE_RETENTION_DAYS` to turn DumbDrop into a self-cleaning drop box. At startup and then every hour, files whose modification time is older than that many days are deleted, empty folders are removed, and shares pointing at deleted items are dropped. App data under `.metadata` and uploads in progress are never touched. Fractions work (`0.5` is 12 hours). The upload page tells visitors how long files are kept. `0` or unset keeps files forever.
 
 ### Scripts and the `X-Pin` header
 

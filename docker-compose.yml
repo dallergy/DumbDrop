@@ -49,6 +49,7 @@ services:
             # UPLOAD_ONLY: "false"
             # Total upload-directory cap in MB. 0 or unset means unlimited.
             # MAX_STORAGE_MB: 10240
+            # FILE_RETENTION_DAYS: 30 # Delete uploads older than 30 days
             BASE_URL: http://localhost:3000
 
             # Upload tuning: parallel streams per browser (1-6) and chunk size (0 = adaptive)
