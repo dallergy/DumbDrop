@@ -374,6 +374,16 @@
               <option value="2592000">In 30 days</option>
             </select>
           </label>
+          <label class="option">
+            <span class="option-title">Download limit</span>
+            <select id="shareLimit" class="input input-inline">
+              <option value="0">Unlimited</option>
+              <option value="1">1 download</option>
+              <option value="5">5 downloads</option>
+              <option value="10">10 downloads</option>
+              <option value="25">25 downloads</option>
+            </select>
+          </label>
         </div>
 
         <div id="shareResult" class="share-result" hidden>
@@ -418,6 +428,23 @@
               <option value="604800">In 7 days</option>
               <option value="2592000">In 30 days</option>
             </select>
+          </label>
+          <label class="option">
+            <span class="option-title">Download limit</span>
+            <select id="editShareLimit" class="input input-inline">
+              <option value="0">Unlimited</option>
+              <option value="1">1 download</option>
+              <option value="5">5 downloads</option>
+              <option value="10">10 downloads</option>
+              <option value="25">25 downloads</option>
+            </select>
+          </label>
+          <label class="option" id="editShareResetRow" hidden>
+            <span>
+              <span class="option-title">Reset download count</span>
+              <span class="option-hint" id="editShareDownloads"></span>
+            </span>
+            <input type="checkbox" id="editShareReset" class="switch" role="switch" />
           </label>
         </div>
         <div class="dialog-actions">

@@ -187,6 +187,7 @@ For local development setup, troubleshooting, and advanced usage, see the dedica
 - **File and folder sharing** – create unguessable links directly from the file list, with optional PIN protection and automatic expiry.
 - **Private QR sharing** – every share link gets a scannable QR code PNG generated on the server (no external QR services).
 - **Folder downloads** – shared folders download as a single `.zip` (built once and cached); files retain their original names.
+- **Download limits** – cap a link at 1, 5, 10 or 25 downloads (or any 1–1000 via the API). A used-up link stops working like an expired one; the owner can raise the limit or reset the count. HEAD requests and resumed (`Range`) downloads are not counted.
 
 - 🚀 Drag and drop file uploads, clipboard paste, and mobile camera capture
 - ⚡ Parallel chunked uploads that saturate the line (up to 6 streams per file, adaptive 2–32MB chunks, streamed to disk)
@@ -370,7 +371,7 @@ When enabled, this feature provides:
 
 - **File Listing**: Displays all uploaded files and folders in a hierarchical structure
 - **Download**: Direct download links for individual files
-- **Share**: Create expiring links for files and folders, with optional PIN protection and QR codes
+- **Share**: Create expiring or download-limited links for files and folders, with optional PIN protection and QR codes
 - **Delete**: Ability to delete files and entire folders (including all contents)
 - **Statistics**: Shows total number of files and total storage used
 - **Refresh**: Manual refresh button to update the file list

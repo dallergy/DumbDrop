@@ -29,6 +29,7 @@ const publicRouter = express.Router();
 const manageRouter = express.Router();
 const storePath = path.join(config.uploadDir, '.metadata', 'shares.json');
 const MAX_EXPIRY_SECONDS = 30 * 86400;
+const MAX_DOWNLOAD_LIMIT = 1000;
 // crypto.randomBytes(18).toString('base64url') is 24 characters.
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
 
@@ -108,6 +109,27 @@ function expiryFrom(value) {
 }
 
 /**
+ * A download limit from a request body: null for unlimited, or 1..MAX.
+ * @param {unknown} value
+ * @returns {{ ok: true, value: number|null } | { ok: false }}
+ */
+function downloadLimitFrom(value) {
+  if (value === null || value === undefined || value === '' || value === 0 || value === '0') {
+    return { ok: true, value: null };
+  }
+  const limit = Number(value);
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_DOWNLOAD_LIMIT) return { ok: false };
+  return { ok: true, value: limit };
+}
+
+const DOWNLOAD_LIMIT_ERROR = `Download limit must be between 1 and ${MAX_DOWNLOAD_LIMIT}, or empty for unlimited.`;
+
+function downloadsLeft(share) {
+  if (!share.maxDownloads) return null;
+  return Math.max(0, share.maxDownloads - (share.downloads || 0));
+}
+
+/**
  * Share records returned to clients. The grant cookie secret stays server-side.
  */
 function toShareResponse(share, extra = {}) {
@@ -119,6 +141,8 @@ function toShareResponse(share, extra = {}) {
     authRequired: share.authRequired,
     createdAt: share.createdAt,
     expiresAt: share.expiresAt,
+    maxDownloads: share.maxDownloads ?? null,
+    downloads: share.downloads || 0,
     url: shareUrl(share.token),
     qrUrl: `/api/shares/${share.token}/qr.png`,
     ...extra,
@@ -130,8 +154,37 @@ function shareUrl(token) {
 }
 
 function isShareExpired(share) {
-  return Boolean(share.expiresAt && Date.parse(share.expiresAt) <= Date.now());
+  if (share.expiresAt && Date.parse(share.expiresAt) <= Date.now()) return true;
+  // A share whose download limit is used up counts as expired.
+  return downloadsLeft(share) === 0;
 }
+
+/**
+ * Whether this request starts a new download. HEAD requests and Range
+ * requests that resume past the first byte are not counted.
+ */
+function isNewDownload(req) {
+  if (req.method !== 'GET') return false;
+  const range = req.headers.range;
+  if (!range) return true;
+  return /^bytes=0-/.test(range.trim());
+}
+
+/**
+ * Count one download against a limited share, atomically.
+ * @returns {Promise<boolean>} false when the limit is already used up
+ */
+async function claimDownload(req) {
+  if (!req.share.maxDownloads || !isNewDownload(req)) return true;
+  return updateShares((shares) => {
+    const share = findShare(shares, req.share.token);
+    if (!share || isShareExpired(share)) return false;
+    share.downloads = (share.downloads || 0) + 1;
+    return true;
+  });
+}
+
+const LIMIT_REACHED = { error: 'This share has reached its download limit.' };
 
 async function renderShareQrPng(url, res) {
   res.setHeader('Content-Type', 'image/png');
@@ -313,6 +366,9 @@ manageRouter.post('/', async (req, res, next) => {
       return res.status(400).json({ error: 'Choose an existing file or folder.' });
     }
 
+    const limit = downloadLimitFrom(req.body?.maxDownloads);
+    if (!limit.ok) return res.status(400).json({ error: DOWNLOAD_LIMIT_ERROR });
+
     const stats = await fsp.stat(itemPath);
     const token = crypto.randomBytes(18).toString('base64url');
     const authRequired = Boolean(req.body?.authRequired && config.pin);
@@ -325,6 +381,8 @@ manageRouter.post('/', async (req, res, next) => {
       grant: authRequired ? newGrant() : undefined,
       createdAt: new Date().toISOString(),
       expiresAt: expiryFrom(req.body?.expiresIn),
+      maxDownloads: limit.value,
+      downloads: 0,
     };
 
     await updateShares((shares) => {
@@ -356,6 +414,13 @@ manageRouter.get('/manage', async (req, res, next) => {
 
 manageRouter.patch('/:token', async (req, res, next) => {
   try {
+    const limit =
+      req.body?.maxDownloads === undefined ? null : downloadLimitFrom(req.body.maxDownloads);
+    if (limit && !limit.ok) return res.status(400).json({ error: DOWNLOAD_LIMIT_ERROR });
+    if (req.body?.resetDownloads !== undefined && typeof req.body.resetDownloads !== 'boolean') {
+      return res.status(400).json({ error: 'resetDownloads must be true or false.' });
+    }
+
     const updated = await updateShares((shares) => {
       const share = findShare(shares, req.params.token);
       if (!share) return null;
@@ -372,6 +437,9 @@ manageRouter.patch('/:token', async (req, res, next) => {
         }
         share.authRequired = nextAuth;
       }
+
+      if (limit) share.maxDownloads = limit.value;
+      if (req.body?.resetDownloads === true) share.downloads = 0;
       return { ...share };
     });
 
@@ -413,6 +481,7 @@ publicRouter.get('/:token', resolveShare, async (req, res, next) => {
       authRequired: req.share.authRequired,
       authenticated: allowed,
       expiresAt: req.share.expiresAt,
+      downloadsLeft: downloadsLeft(req.share),
       size,
       formattedSize: formatFileSize(size),
       items: allowed ? items : undefined,
@@ -499,6 +568,7 @@ publicRouter.get('/:token/file/*splat', resolveShare, async (req, res, next) => 
       return res.status(400).json({ error: 'Folders must be downloaded as a ZIP archive.' });
     }
 
+    if (!(await claimDownload(req))) return res.status(404).json(LIMIT_REACHED);
     res.download(targetPath, path.basename(targetPath), SEND_OPTIONS);
   } catch (error) {
     next(error);
@@ -512,10 +582,12 @@ publicRouter.get('/:token/download', resolveShare, async (req, res, next) => {
     }
 
     if (req.share.type === 'file') {
+      if (!(await claimDownload(req))) return res.status(404).json(LIMIT_REACHED);
       return res.download(req.sharePath, req.share.name, SEND_OPTIONS);
     }
 
     const zipPath = await getOrCreateShareZip(req.share.token, req.sharePath);
+    if (!(await claimDownload(req))) return res.status(404).json(LIMIT_REACHED);
     res.download(zipPath, `${req.share.name}.zip`, SEND_OPTIONS);
   } catch (error) {
     next(error);

@@ -79,6 +79,9 @@ async function load() {
     formatFileSize(data.size) +
     (data.expiresAt
       ? ` · Expires ${new Date(data.expiresAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`
+      : '') +
+    (data.downloadsLeft != null
+      ? ` · ${data.downloadsLeft} download${data.downloadsLeft === 1 ? '' : 's'} left`
       : '');
 
   const qrUrl = apiUrl(`/api/shares/${encodeURIComponent(token)}/qr.png`);

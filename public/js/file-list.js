@@ -475,6 +475,7 @@ export class FileListManager {
     document.getElementById('shareAuth').checked = false;
     document.getElementById('shareAuth').disabled = !window.APP_CONFIG?.pinEnabled;
     document.getElementById('shareExpiry').value = '0';
+    document.getElementById('shareLimit').value = '0';
     openDialog(this.shareModal);
   }
 
@@ -494,6 +495,7 @@ export class FileListManager {
           path: this.currentSharePath,
           authRequired: document.getElementById('shareAuth').checked,
           expiresIn: Number(document.getElementById('shareExpiry').value),
+          maxDownloads: Number(document.getElementById('shareLimit').value) || null,
         }),
       });
       const data = await response.json();
@@ -686,7 +688,8 @@ export class ShareLinksManager {
     const badge = document.createElement('span');
     if (share.expired) {
       badge.className = 'badge badge-muted';
-      badge.textContent = 'Expired';
+      badge.textContent =
+        share.maxDownloads && share.downloads >= share.maxDownloads ? 'Limit reached' : 'Expired';
     } else if (share.authRequired) {
       badge.className = 'badge badge-pin';
       badge.textContent = 'PIN';
@@ -695,6 +698,12 @@ export class ShareLinksManager {
       badge.textContent = 'Public';
     }
     statusTd.appendChild(badge);
+    if (share.maxDownloads) {
+      const count = document.createElement('div');
+      count.className = 'muted small';
+      count.textContent = `${share.downloads} of ${share.maxDownloads} downloads`;
+      statusTd.appendChild(count);
+    }
 
     const expTd = document.createElement('td');
     expTd.className = 'col-date';
@@ -761,6 +770,21 @@ export class ShareLinksManager {
     } else {
       expiry.value = '0';
     }
+    const limit = document.getElementById('editShareLimit');
+    limit.querySelector('option[data-custom]')?.remove();
+    const current = String(share.maxDownloads || 0);
+    if (!limit.querySelector(`option[value="${current}"]`)) {
+      const custom = document.createElement('option');
+      custom.value = current;
+      custom.dataset.custom = 'true';
+      custom.textContent = `${current} downloads`;
+      limit.append(custom);
+    }
+    limit.value = current;
+    document.getElementById('editShareReset').checked = false;
+    document.getElementById('editShareResetRow').hidden = !share.downloads;
+    document.getElementById('editShareDownloads').textContent =
+      `Downloaded ${share.downloads} time${share.downloads === 1 ? '' : 's'} so far.`;
     openDialog(this.editModal);
   }
 
@@ -780,6 +804,8 @@ export class ShareLinksManager {
           authRequired: document.getElementById('editShareAuth').checked,
           // Omitting expiresIn keeps the current expiry on the server.
           ...(expiryValue === 'keep' ? {} : { expiresIn: Number(expiryValue) }),
+          maxDownloads: Number(document.getElementById('editShareLimit').value) || null,
+          resetDownloads: document.getElementById('editShareReset').checked,
         }),
       }
     );
