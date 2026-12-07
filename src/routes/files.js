@@ -165,6 +165,86 @@ router.get('/download/*splat', async (req, res) => {
 });
 
 /**
+ * File types the library can show inline. Everything else is download-only.
+ * HTML, SVG and other active formats are never served inline; text-like
+ * files are always sent as text/plain so the browser cannot render them.
+ */
+const TEXT_PREVIEW = 'text/plain; charset=utf-8';
+const PREVIEW_TYPES = {
+  // Images
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  // Video
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  // Audio
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  opus: 'audio/ogg',
+  flac: 'audio/flac',
+  // Documents
+  pdf: 'application/pdf',
+  // Text and source (always plain text)
+  ...Object.fromEntries(
+    [
+      'txt', 'md', 'markdown', 'log', 'csv', 'tsv', 'json', 'yaml', 'yml', 'toml', 'ini', 'conf',
+      'cfg', 'env', 'sh', 'bash', 'zsh', 'ps1', 'bat', 'py', 'rb', 'go', 'rs', 'java', 'kt', 'c',
+      'h', 'cpp', 'hpp', 'cs', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'css', 'scss', 'sql', 'diff',
+      'patch', 'srt', 'vtt', 'nfo',
+    ].map((ext) => [ext, TEXT_PREVIEW])
+  ),
+};
+
+/**
+ * Preview file inline (safe types only)
+ */
+router.get('/preview/*splat', async (req, res) => {
+  try {
+    const filePath = await resolveExistingUserPath(req, res);
+    if (!filePath) return;
+    const fileStats = await fs.stat(filePath);
+    if (!fileStats.isFile()) {
+      return res.status(400).json({ error: 'Only files can be previewed' });
+    }
+    const ext = path.extname(filePath).slice(1).toLowerCase();
+    const type = Object.hasOwn(PREVIEW_TYPES, ext) ? PREVIEW_TYPES[ext] : null;
+    if (!type) {
+      return res.status(415).json({ error: 'This file type cannot be previewed' });
+    }
+
+    // Chrome refuses to render PDFs under a CSP sandbox, so PDFs skip it.
+    const sandbox = type === 'application/pdf' ? '' : '; sandbox';
+    res.setHeader('Content-Type', type);
+    res.setHeader(
+      'Content-Security-Policy',
+      `default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'${sandbox}`
+    );
+    res.setHeader(
+      'Content-Disposition',
+      createSafeContentDisposition(path.basename(filePath)).replace(/^attachment/, 'inline')
+    );
+    res.setHeader('Cache-Control', 'private, no-cache');
+    res.sendFile(filePath, { dotfiles: 'allow' }, (err) => {
+      if (err && !res.headersSent) res.status(404).json({ error: 'File not found' });
+    });
+  } catch (err) {
+    logger.error(`File preview failed: ${err.message}`);
+    res.status(404).json({ error: 'File not found' });
+  }
+});
+
+/**
  * List all files and folders recursively
  */
 router.get('/', async (req, res) => {
@@ -383,3 +463,4 @@ router.put('/rename/*splat', async (req, res) => {
 });
 
 module.exports = router;
+module.exports.PREVIEW_TYPES = PREVIEW_TYPES;

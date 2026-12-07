@@ -202,6 +202,7 @@ For local development setup, troubleshooting, and advanced usage, see the dedica
 - 💾 Configurable file size limits
 - 🎯 File extension filtering
 - 📋 Optional file listing with search, share, download, rename, and delete
+- 👁️ Inline preview in the library for images, video, audio, PDF and text files (← / → to flip through a folder). HTML, SVG and other active formats are never rendered; text is always shown as plain text
 
 ## Configuration
 

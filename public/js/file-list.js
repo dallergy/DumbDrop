@@ -5,6 +5,7 @@
 
 import { apiUrl, formatFileSize, toast, askConfirm, openDialog, closeDialog } from './utils.js';
 import { fileGlyph } from './icons.js';
+import { FilePreview, previewKind } from './preview.js';
 
 const spriteIcon = (id) => `<svg class="icon" aria-hidden="true"><use href="#${id}"></use></svg>`;
 
@@ -139,8 +140,10 @@ export class FileListManager {
     this.filter = '';
     this.sortKey = 'name';
     this.sortDir = 'asc';
+    this.visibleRows = [];
 
     if (!window.APP_CONFIG?.showFileList) return;
+    this.preview = new FilePreview({ onDownload: (filePath) => this.downloadFile(filePath) });
     this.init();
   }
 
@@ -265,6 +268,7 @@ export class FileListManager {
       rows = this.itemsAtCwd();
     }
     rows = this.sortItems(rows);
+    this.visibleRows = rows;
 
     if (!rows.length) {
       const empty = this.filter
@@ -376,6 +380,12 @@ export class FileListManager {
     actionTd.className = 'col-actions';
     const actions = document.createElement('div');
     actions.className = 'row-actions';
+    const canPreview = !isDir && previewKind(item.name);
+    if (canPreview) {
+      actions.appendChild(
+        iconButton('i-eye', `Preview ${item.name}`, () => this.previewFile(item), 'row-quick')
+      );
+    }
     if (!isDir) {
       actions.appendChild(
         iconButton(
@@ -398,6 +408,7 @@ export class FileListManager {
     tr.addEventListener('click', (event) => {
       if (event.target.closest('button')) return;
       if (isDir) this.openFolder(item);
+      else if (canPreview) this.previewFile(item);
     });
     tr.addEventListener('dblclick', (event) => {
       if (event.target.closest('button')) return;
@@ -420,6 +431,9 @@ export class FileListManager {
 
   openMenu(anchor, item) {
     const entries = [];
+    if (item.type === 'file' && previewKind(item.name)) {
+      entries.push({ icon: 'i-eye', label: 'Preview', run: () => this.previewFile(item) });
+    }
     if (item.type === 'file') {
       entries.push({
         icon: 'i-download',
@@ -453,6 +467,11 @@ export class FileListManager {
       (count, child) => count + (child.type === 'file' ? 1 : this.countFilesInDirectory(child)),
       0
     );
+  }
+
+  previewFile(item) {
+    const files = this.visibleRows.filter((row) => row.type === 'file');
+    this.preview.open(item, files.length ? files : [item]);
   }
 
   downloadFile(filePath) {

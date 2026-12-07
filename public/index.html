@@ -74,6 +74,9 @@
         <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
           <path d="m9 18 6-6-6-6" />
         </symbol>
+        <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" />
+        </symbol>
         <symbol id="i-pencil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
           <path d="M17 3a2.85 2.85 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
         </symbol>
@@ -450,6 +453,32 @@
         <div class="dialog-actions">
           <button id="cancelEditShareBtn" class="btn btn-ghost" type="button">Cancel</button>
           <button id="saveEditShareBtn" class="btn btn-primary" type="button">Save</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="previewModal" class="dialog dialog-preview" aria-labelledby="previewTitle">
+      <div class="preview-body">
+        <header class="preview-header">
+          <div class="preview-heading">
+            <h2 id="previewTitle" class="dialog-title truncate"></h2>
+            <p id="previewMeta" class="muted small"></p>
+          </div>
+          <button id="previewDownload" class="btn btn-ghost btn-icon btn-sm" type="button" aria-label="Download" title="Download">
+            <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
+          </button>
+          <button id="previewClose" class="btn btn-ghost btn-icon btn-sm" type="button" aria-label="Close preview" title="Close">
+            <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+          </button>
+        </header>
+        <div class="preview-frame">
+          <button id="previewPrev" class="btn btn-ghost btn-icon preview-nav preview-nav-prev" type="button" aria-label="Previous file" title="Previous (←)">
+            <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
+          </button>
+          <div id="previewStage" class="preview-stage"></div>
+          <button id="previewNext" class="btn btn-ghost btn-icon preview-nav" type="button" aria-label="Next file" title="Next (→)">
+            <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
+          </button>
         </div>
       </div>
     </dialog>
