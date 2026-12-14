@@ -163,6 +163,30 @@ describe('File Management API Tests', () => {
       assert.strictEqual(response.data, 'Test content');
     });
 
+    it('should gzip static assets but never downloads', async () => {
+      const port = server.address().port;
+      const headers = { 'Accept-Encoding': 'gzip' };
+      const css = await makeRequest({ host: 'localhost', port, path: '/styles.css', headers });
+      assert.strictEqual(css.status, 200);
+      assert.strictEqual(css.headers['content-encoding'], 'gzip');
+
+      const textPath = path.join(config.uploadDir, 'compressible.txt');
+      await fs.writeFile(textPath, 'lorem ipsum '.repeat(2000));
+      try {
+        const download = await makeRequest({
+          host: 'localhost',
+          port,
+          path: '/api/files/download/compressible.txt',
+          headers,
+        });
+        assert.strictEqual(download.status, 200);
+        assert.strictEqual(download.headers['content-encoding'], undefined);
+        assert.strictEqual(download.headers['content-length'], '24000');
+      } finally {
+        await fs.rm(textPath, { force: true });
+      }
+    });
+
     it('should serve byte ranges so downloads can resume', async () => {
       const port = server.address().port;
       const partial = await makeRequest({

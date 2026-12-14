@@ -8,6 +8,7 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const cookieParser = require('cookie-parser');
+const compression = require('compression');
 const path = require('path');
 const fs = require('fs');
 const fsPromises = require('fs').promises;
@@ -57,6 +58,13 @@ app.use(cors(getCorsOptions(BASE_URL)));
 app.use(cookieParser());
 app.use(express.json({ limit: '1mb' }));
 app.use(helmet(getHelmetConfig()));
+
+// Gzip pages and static assets (about 146 KB of HTML/CSS/JS shrinks to about
+// 39 KB). The API is skipped: downloads stream as-is with Content-Length and
+// byte ranges. Decided here on the full path, because routers rewrite req.url
+// before compression's own filter runs. Express routes ignore case, so does this.
+const compress = compression();
+app.use((req, res, next) => (/^\/api(\/|$)/i.test(req.path) ? next() : compress(req, res, next)));
 
 // --- ORIGIN CHECK AND DEMO MODE FOR NON-PUBLIC ROUTES ---
 // PIN checks happen per route below (requireAccess); this layer only checks
