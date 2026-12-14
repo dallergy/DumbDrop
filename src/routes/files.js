@@ -198,56 +198,90 @@ router.get('/', async (req, res) => {
   }
 });
 
+// How many lstat calls one directory may have in flight while listing.
+const LIST_STAT_CONCURRENCY = 32;
+
 /**
- * Recursively get directory contents
+ * Map over items with at most `limit` promises pending, keeping input order.
+ * @template T, R
+ * @param {T[]} items
+ * @param {number} limit
+ * @param {(item: T) => Promise<R>} fn
+ * @returns {Promise<R[]>}
  */
-async function getDirectoryContents(dirPath, relativePath = '') {
-  const items = [];
+async function mapLimit(items, limit, fn) {
+  const results = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await fn(items[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+/**
+ * Describe one directory entry for the listing, or null to leave it out.
+ */
+async function describeEntry(dirPath, relativePath, entry) {
+  const fullPath = path.join(dirPath, entry);
+  const itemRelativePath = relativePath ? `${relativePath}/${entry}` : entry;
 
   try {
-    const entries = await fs.readdir(dirPath);
+    // lstat, not stat: symlinks are left out of the library. Following
+    // them could list files outside the upload directory or loop forever.
+    const stats = await fs.lstat(fullPath);
 
-    for (const entry of entries) {
-      // Skip metadata directory and hidden files
-      if (entry === '.metadata' || entry.startsWith('.')) {
-        continue;
-      }
-
-      const fullPath = path.join(dirPath, entry);
-      const itemRelativePath = relativePath ? `${relativePath}/${entry}` : entry;
-
-      try {
-        // lstat, not stat: symlinks are left out of the library. Following
-        // them could list files outside the upload directory or loop forever.
-        const stats = await fs.lstat(fullPath);
-
-        if (stats.isDirectory()) {
-          const subItems = await getDirectoryContents(fullPath, itemRelativePath);
-          items.push({
-            name: entry,
-            type: 'directory',
-            path: itemRelativePath,
-            size: calculateTotalSize(subItems),
-            formattedSize: formatFileSize(calculateTotalSize(subItems)),
-            uploadDate: stats.mtime,
-            children: subItems,
-          });
-        } else if (stats.isFile()) {
-          items.push({
-            name: entry,
-            type: 'file',
-            path: itemRelativePath,
-            size: stats.size,
-            formattedSize: formatFileSize(stats.size),
-            uploadDate: stats.mtime,
-            extension: path.extname(entry).toLowerCase(),
-          });
-        }
-      } catch (statErr) {
-        logger.error(`Failed to get stats for ${fullPath}: ${statErr.message}`);
-        continue;
-      }
+    if (stats.isDirectory()) {
+      const subItems = await getDirectoryContents(fullPath, itemRelativePath);
+      const size = calculateTotalSize(subItems);
+      return {
+        name: entry,
+        type: 'directory',
+        path: itemRelativePath,
+        size,
+        formattedSize: formatFileSize(size),
+        uploadDate: stats.mtime,
+        children: subItems,
+      };
     }
+    if (stats.isFile()) {
+      return {
+        name: entry,
+        type: 'file',
+        path: itemRelativePath,
+        size: stats.size,
+        formattedSize: formatFileSize(stats.size),
+        uploadDate: stats.mtime,
+        extension: path.extname(entry).toLowerCase(),
+      };
+    }
+  } catch (statErr) {
+    logger.error(`Failed to get stats for ${fullPath}: ${statErr.message}`);
+  }
+  return null;
+}
+
+/**
+ * Recursively get directory contents.
+ * Entries are stat'ed concurrently: one lstat at a time made large
+ * libraries slow to list, since each call waits a full thread-pool round trip.
+ */
+async function getDirectoryContents(dirPath, relativePath = '') {
+  let items = [];
+
+  try {
+    // Skip metadata directory and hidden files
+    const entries = (await fs.readdir(dirPath)).filter(
+      (entry) => entry !== '.metadata' && !entry.startsWith('.')
+    );
+
+    const described = await mapLimit(entries, LIST_STAT_CONCURRENCY, (entry) =>
+      describeEntry(dirPath, relativePath, entry)
+    );
+    items = described.filter(Boolean);
 
     // Sort items: directories first, then files, both alphabetically
     items.sort((a, b) => {
