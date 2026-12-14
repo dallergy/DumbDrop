@@ -157,8 +157,38 @@ describe('File Management API Tests', () => {
       
       assert.strictEqual(response.status, 200);
       assert.ok(response.headers['content-disposition']);
+      assert.strictEqual(response.headers['content-type'], 'application/octet-stream');
+      assert.strictEqual(response.headers['content-length'], '12');
+      assert.strictEqual(response.headers['accept-ranges'], 'bytes');
+      assert.strictEqual(response.data, 'Test content');
     });
-    
+
+    it('should serve byte ranges so downloads can resume', async () => {
+      const port = server.address().port;
+      const partial = await makeRequest({
+        host: 'localhost',
+        port,
+        path: '/api/files/download/test-file.txt',
+        method: 'GET',
+        headers: { Range: 'bytes=5-' },
+      });
+      assert.strictEqual(partial.status, 206);
+      assert.strictEqual(partial.headers['content-range'], 'bytes 5-11/12');
+      assert.strictEqual(partial.data, 'content');
+
+      const unsatisfiable = await makeRequest({
+        host: 'localhost',
+        port,
+        path: '/api/files/download/test-file.txt',
+        method: 'GET',
+        headers: { Range: 'bytes=50-60' },
+      });
+      assert.strictEqual(unsatisfiable.status, 416);
+      assert.strictEqual(unsatisfiable.headers['content-range'], 'bytes */12');
+      assert.strictEqual(unsatisfiable.headers['content-disposition'], undefined);
+      assert.match(unsatisfiable.headers['content-type'], /application\/json/);
+    });
+
     it('should return 404 for non-existent file', async () => {
       const response = await makeRequest({
         host: 'localhost',

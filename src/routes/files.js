@@ -145,19 +145,31 @@ router.get('/download/*splat', async (req, res) => {
     res.setHeader('Content-Disposition', createSafeContentDisposition(fileName));
     res.setHeader('Content-Type', 'application/octet-stream');
 
-    // Stream the file
-    const fileStream = require('fs').createReadStream(filePath);
-    fileStream.pipe(res);
-
-    // Handle errors during streaming
-    fileStream.on('error', (err) => {
-      logger.error(`File streaming error: ${err.message}`);
-      if (!res.headersSent) {
-        res.status(500).json({ error: 'Failed to download file' });
-      }
-    });
-
+    // sendFile streams with backpressure, sends Content-Length, answers Range
+    // requests (resumable downloads) and closes the file when the client
+    // drops. The path was already checked above, so dotfiles are not refused
+    // again here (the upload dir itself may sit under a dot directory).
     logger.info(`File download started: ${splatPath(req)}`);
+    res.sendFile(path.resolve(filePath), { dotfiles: 'allow', cacheControl: false }, (err) => {
+      if (!err) return;
+      if (err.code === 'ECONNABORTED' || err.code === 'ECONNRESET' || res.headersSent) {
+        logger.debug(`File download ended early: ${err.message}`);
+        return;
+      }
+      // Drop the download headers so the JSON error is not saved as the file.
+      res.removeHeader('Content-Disposition');
+      res.removeHeader('Content-Type');
+      if (err.status === 404) {
+        return res.status(404).json({ error: 'File not found' });
+      }
+      if (err.status === 412 || err.status === 416) {
+        // Precondition failed / range not satisfiable (carries Content-Range).
+        if (err.headers) res.set(err.headers);
+        return res.status(err.status).json({ error: err.message });
+      }
+      logger.error(`File streaming error: ${err.message}`);
+      res.status(500).json({ error: 'Failed to download file' });
+    });
   } catch (err) {
     logger.error(`File download failed: ${err.message}`);
     res.status(404).json({ error: 'File not found' });
