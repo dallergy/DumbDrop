@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# A new push to the same PR/branch supersedes the run still in progress.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest

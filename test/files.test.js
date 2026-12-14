@@ -157,8 +157,62 @@ describe('File Management API Tests', () => {
       
       assert.strictEqual(response.status, 200);
       assert.ok(response.headers['content-disposition']);
+      assert.strictEqual(response.headers['content-type'], 'application/octet-stream');
+      assert.strictEqual(response.headers['content-length'], '12');
+      assert.strictEqual(response.headers['accept-ranges'], 'bytes');
+      assert.strictEqual(response.data, 'Test content');
     });
-    
+
+    it('should gzip static assets but never downloads', async () => {
+      const port = server.address().port;
+      const headers = { 'Accept-Encoding': 'gzip' };
+      const css = await makeRequest({ host: 'localhost', port, path: '/styles.css', headers });
+      assert.strictEqual(css.status, 200);
+      assert.strictEqual(css.headers['content-encoding'], 'gzip');
+
+      const textPath = path.join(config.uploadDir, 'compressible.txt');
+      await fs.writeFile(textPath, 'lorem ipsum '.repeat(2000));
+      try {
+        const download = await makeRequest({
+          host: 'localhost',
+          port,
+          path: '/api/files/download/compressible.txt',
+          headers,
+        });
+        assert.strictEqual(download.status, 200);
+        assert.strictEqual(download.headers['content-encoding'], undefined);
+        assert.strictEqual(download.headers['content-length'], '24000');
+      } finally {
+        await fs.rm(textPath, { force: true });
+      }
+    });
+
+    it('should serve byte ranges so downloads can resume', async () => {
+      const port = server.address().port;
+      const partial = await makeRequest({
+        host: 'localhost',
+        port,
+        path: '/api/files/download/test-file.txt',
+        method: 'GET',
+        headers: { Range: 'bytes=5-' },
+      });
+      assert.strictEqual(partial.status, 206);
+      assert.strictEqual(partial.headers['content-range'], 'bytes 5-11/12');
+      assert.strictEqual(partial.data, 'content');
+
+      const unsatisfiable = await makeRequest({
+        host: 'localhost',
+        port,
+        path: '/api/files/download/test-file.txt',
+        method: 'GET',
+        headers: { Range: 'bytes=50-60' },
+      });
+      assert.strictEqual(unsatisfiable.status, 416);
+      assert.strictEqual(unsatisfiable.headers['content-range'], 'bytes */12');
+      assert.strictEqual(unsatisfiable.headers['content-disposition'], undefined);
+      assert.match(unsatisfiable.headers['content-type'], /application\/json/);
+    });
+
     it('should return 404 for non-existent file', async () => {
       const response = await makeRequest({
         host: 'localhost',

@@ -4,7 +4,6 @@
  * Used to clearly indicate when application is running in demo mode
  */
 
-const multer = require('multer');
 const express = require('express');
 const logger = require('./logger');
 const { config } = require('../config');
@@ -40,10 +39,6 @@ const injectDemoBanner = (html) => {
 // Mock storage for demo files and uploads
 const demoFiles = new Map();
 const demoUploads = new Map();
-
-// Configure demo upload handling (storage configured for multer but not directly used)
-const storage = multer.memoryStorage();
-multer({ storage });
 
 // Create demo routes with exact path matching
 const demoRouter = express.Router();
