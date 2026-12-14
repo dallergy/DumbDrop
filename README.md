@@ -512,7 +512,7 @@ model per-connection congestion control.
 ### Dependencies
 
 - express: Web framework
-- multer: File upload handling
+- compression: Gzip for pages and static assets
 - archiver: ZIP downloads for shared folders
 - qrcode: Server-side QR codes for share links
 - helmet, cors, cookie-parser: HTTP security headers, CORS, PIN cookie
